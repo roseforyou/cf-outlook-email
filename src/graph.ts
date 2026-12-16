@@ -20,7 +20,7 @@ export async function getAccessToken(
       client_id: clientId,
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
-      scope: 'https://graph.microsoft.com/.default',
+      scope: 'Mail.Read offline_access',
     });
 
     const res = await fetch(TOKEN_URL, {
