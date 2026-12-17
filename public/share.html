@@ -5,34 +5,47 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow, noarchive">
-  <title>独立邮箱收码</title>
+  <title>邮箱收件箱</title>
   <link rel="stylesheet" href="/assets/share.css">
 </head>
 <body>
   <main class="page">
-    <header class="top">
-      <div>
-        <p class="eyebrow">OUTLOOK MAIL</p>
-        <h1>独立邮箱收码</h1>
-        <p id="mailbox" class="mailbox">正在加载邮箱...</p>
+    <header class="mailbox-header">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">M</span><span>MAILBOX</span></div>
+      <div class="mailbox-row">
+        <div class="mailbox-info">
+          <p class="eyebrow">独立收件箱</p>
+          <h1>收件箱</h1>
+          <div class="address-row">
+            <span id="mailbox" class="mailbox-address">正在加载邮箱...</span>
+            <button id="copy-email" class="text-button" type="button" disabled>复制邮箱</button>
+          </div>
+        </div>
+        <button id="refresh" class="refresh-button" type="button">
+          <span aria-hidden="true">↻</span>
+          <span>刷新</span>
+        </button>
       </div>
-      <button id="refresh" class="refresh" type="button">刷新邮件</button>
     </header>
+
     <section class="latest" aria-live="polite">
-      <div>
-        <p class="eyebrow">最新验证码</p>
-        <button id="latest-code" class="latest-code empty" type="button" disabled>暂无验证码</button>
-      </div>
-      <p id="updated" class="updated">每 10 秒自动刷新</p>
+      <div class="latest-label"><span class="status-dot"></span>最新验证码</div>
+      <button id="latest-code" class="latest-code empty" type="button" disabled>暂无验证码</button>
+      <p class="latest-note">点击验证码即可复制</p>
     </section>
-    <section>
-      <div class="section-title">
-        <h2>最近邮件</h2>
-        <span id="mail-count">0 封</span>
+
+    <section class="mail-section">
+      <div class="section-heading">
+        <div>
+          <h2>最近邮件</h2>
+          <p class="section-subtitle">最新 20 封 · 自动刷新</p>
+        </div>
+        <span id="mail-count" class="mail-count">0 封</span>
       </div>
       <div id="emails" class="emails" aria-live="polite">
         <p class="message">正在读取邮件...</p>
       </div>
+      <p id="updated" class="updated">每 10 秒自动刷新</p>
     </section>
   </main>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
