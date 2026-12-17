@@ -37,8 +37,11 @@ export async function hmacVerify(payload: string, signature: string, secret: str
   return result === 0;
 }
 
-// Hash a password with SHA-256 (hex output)
-export async function hashPassword(password: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(password));
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value));
   return bufToHex(digest);
 }
+
+// Hash a password or a one-time share token with SHA-256 (hex output)
+export const hashPassword = sha256Hex;
+export const hashShareToken = sha256Hex;

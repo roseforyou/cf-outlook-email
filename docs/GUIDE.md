@@ -144,6 +144,17 @@ https://outlook-email.你的用户名.workers.dev
 
 打开这个地址，用第五步设的密码登录。
 
+### 更新已有部署
+
+更新代码后先应用新增的 D1 迁移，再部署 Worker：
+
+```bash
+pnpm exec wrangler d1 migrations apply outlook-email-db --remote
+pnpm exec wrangler deploy
+```
+
+每个邮箱可在后台生成独立收码链接。链接仅在生成时显示，之后不能从服务器恢复；请立即复制保存。持有链接的人可查看该邮箱最近 20 封邮件及验证码。
+
 ---
 
 ## 第八步：添加邮箱账号

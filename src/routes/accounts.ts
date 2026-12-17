@@ -28,7 +28,8 @@ accounts.get('/', async (c) => {
   const keyword = c.req.query('keyword');
   const tagId = c.req.query('tag_id');
 
-  let sql = `SELECT a.*, g.name AS group_name, g.color AS group_color
+  let sql = `SELECT a.*, g.name AS group_name, g.color AS group_color,
+                    EXISTS(SELECT 1 FROM account_share_links sl WHERE sl.account_id = a.id) AS share_link_active
              FROM accounts a LEFT JOIN groups g ON a.group_id = g.id`;
   const params: unknown[] = [];
   const conditions: string[] = [];
@@ -52,7 +53,7 @@ accounts.get('/', async (c) => {
   }
   sql += ' ORDER BY a.created_at DESC';
 
-  const rows = await query<AccountRow & { group_name: string; group_color: string }>(
+  const rows = await query<AccountRow & { group_name: string; group_color: string; share_link_active: number }>(
     c.env.DB, sql, params
   );
 
@@ -82,6 +83,7 @@ accounts.get('/', async (c) => {
     ...safeAccount(r),
     group_name: r.group_name ?? '默认分组',
     group_color: r.group_color ?? '#2563eb',
+    share_link_active: Boolean(r.share_link_active),
     tags: tagMap.get(r.id) ?? [],
   }));
 

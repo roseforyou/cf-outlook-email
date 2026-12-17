@@ -423,6 +423,11 @@ async function renderAccounts(el) {
   await loadGroups();
   await loadTags();
   await loadAccounts();
+  state.accounts.forEach(a => {
+    const savedLink = sessionStorage.getItem(`share-link-${a.id}`);
+    if (a.share_link_active && savedLink) shareLinkUrls.set(a.id, savedLink);
+    else if (!a.share_link_active) sessionStorage.removeItem(`share-link-${a.id}`);
+  });
 
   // Single sticky row: filters + search + count on the left, page actions on the
   // right; the batch bar joins it so selection actions stay visible while the
@@ -500,6 +505,7 @@ async function renderAccounts(el) {
 }
 
 var selectedAccountIds = new Set();
+var shareLinkUrls = new Map();
 
 // ---- Client-side pagination over the (filtered) account list ----
 var accountsView = [];
@@ -562,15 +568,73 @@ function renderAccountRows(accounts) {
     <td><span class="color-dot" style="background:${esc(a.group_color)}"></span>${esc(a.group_name)}</td>
     <td><span class="badge badge-${a.status}">${a.status}</span></td>
     <td style="color:var(--text-muted);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.remark)}</td>
-    <td style="white-space:nowrap">
+    <td style="min-width:330px">
       <button class="btn btn-sm" onclick="showEditAccountModal(${a.id})">${t('编辑')}</button>
       <button class="btn btn-sm" onclick="testAccount(${a.id},this)">${t('测试')}</button>
       <button class="btn btn-sm" onclick="copyApiCommand(${a.id},this)">${t('API')}</button>
       <button class="btn btn-sm" onclick="exportAccounts([${a.id}])">${t('导出')}</button>
       <button class="btn btn-sm" onclick="toggleAccountStatus(${a.id},'${a.status}')">${a.status === 'active' ? t('停用') : t('启用')}</button>
       <button class="btn btn-sm btn-danger" onclick="deleteAccount(${a.id})">${t('删除')}</button>
+      <div style="display:flex;gap:4px;margin-top:5px">
+        <button class="btn btn-sm" onclick="generateShareLink(${a.id})">${t('生成收码链接')}</button>
+        <button class="btn btn-sm" onclick="copyShareLink(${a.id},this)" ${shareLinkUrls.has(a.id) ? '' : 'disabled'} title="${t('当前浏览器会话没有保存链接时，请重新生成')}">${t('复制链接')}</button>
+        <button class="btn btn-sm btn-danger" onclick="disableShareLink(${a.id})" ${a.share_link_active ? '' : 'disabled'}>${t('禁用链接')}</button>
+      </div>
     </td>
   </tr>`).join('');
+}
+
+async function generateShareLink(accountId) {
+  const account = state.accounts.find(a => a.id === accountId);
+  if (account?.share_link_active && !confirm(t('重新生成会立即使旧链接失效，继续吗？'))) return;
+  const res = await api(`/share-links/${accountId}`, { method: 'POST' });
+  if (!res?.success || !res.data?.url) {
+   toast(res?.error?.message || t('生成收码链接失败'), 'error');
+   return;
+  }
+  shareLinkUrls.set(accountId, res.data.url);
+  sessionStorage.setItem(`share-link-${accountId}`, res.data.url);
+  if (account) account.share_link_active = true;
+  renderAccountsTable();
+  showModal(t('收码链接已生成'), `
+   <div class="form-group">
+     <label class="form-label">${t('请复制并保存链接；明文仅保存在当前浏览器会话。')}</label>
+     <input class="form-input" id="shareLinkValue" value="${esc(res.data.url)}" readonly>
+   </div>
+  `, async () => {
+   try {
+     await navigator.clipboard.writeText(res.data.url);
+     toast(t('已复制'));
+     return true;
+   } catch {
+     toast(t('复制失败'), 'error');
+     return false;
+   }
+  });
+}
+
+function copyShareLink(accountId, btn) {
+  const url = shareLinkUrls.get(accountId);
+  if (!url) {
+   toast(t('请先生成链接；已有链接无法从服务器恢复'), 'error');
+   return;
+  }
+  copyText(url, btn);
+}
+
+async function disableShareLink(accountId) {
+  if (!confirm(t('确定禁用该收码链接？'))) return;
+  const res = await api(`/share-links/${accountId}`, { method: 'DELETE' });
+  if (!res?.success) {
+   toast(res?.error?.message || t('禁用链接失败'), 'error');
+   return;
+  }
+  shareLinkUrls.delete(accountId);
+  sessionStorage.removeItem(`share-link-${accountId}`);
+  const account = state.accounts.find(a => a.id === accountId);
+  if (account) account.share_link_active = false;
+  renderAccountsTable();
+  toast(res.message || t('收码链接已禁用'));
 }
 
 // Copy text to clipboard. Buttons that contain an icon carry a .btn-label span;

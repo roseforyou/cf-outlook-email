@@ -25,6 +25,13 @@ describe('crypto utils', () => {
     expect(hash1).toMatch(/^[0-9a-f]{64}$/); // SHA-256 = 64 hex chars
   });
 
+  it('hashShareToken stores only a deterministic SHA-256 digest', async () => {
+    const { hashShareToken } = await import('../src/utils/crypto');
+    const digest = await hashShareToken('a'.repeat(64));
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(digest).not.toBe('a'.repeat(64));
+  });
+
   it('hmacSign and hmacVerify roundtrip', async () => {
     const { hmacSign, hmacVerify } = await import('../src/utils/crypto');
     const secret = 'test-secret-key';
@@ -35,6 +42,99 @@ describe('crypto utils', () => {
     expect(valid).toBe(true);
     const invalid = await hmacVerify(payload, sig + 'x', secret);
     expect(invalid).toBe(false);
+  });
+
+});
+
+describe('independent mailbox links', () => {
+  it('extracts contextual verification codes from Chinese and English mail', async () => {
+    const { extractVerificationCode } = await import('../src/routes/share');
+    expect(extractVerificationCode('您的验证码是 582041')).toBe('582041');
+    expect(extractVerificationCode('Your one-time password: 731905')).toBe('731905');
+    expect(extractVerificationCode('No code in this message')).toBeNull();
+  });
+
+  it('generates a high-entropy URL while persisting only its hash', async () => {
+    const shareAdmin = (await import('../src/routes/shareAdmin')).default;
+    const mockDB = createMockDB();
+    mockDB._stmt.first.mockResolvedValue({
+      id: 5, email: 'a@b.c', client_id: 'client', refresh_token: 'refresh', status: 'active',
+    });
+    const res = await shareAdmin.request('/5', { method: 'POST' }, { DB: mockDB } as any);
+    const body = await res.json() as { data: { url: string } };
+    const token = new URL(body.data.url).pathname.split('/').pop()!;
+    const { hashShareToken } = await import('../src/utils/crypto');
+    expect(res.status).toBe(200);
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(mockDB._stmt.bind).toHaveBeenLastCalledWith(5, await hashShareToken(token));
+    expect(JSON.stringify(mockDB._stmt.bind.mock.calls)).not.toContain(token);
+  });
+
+  it('rejects malformed public tokens without querying mailbox data', async () => {
+    const share = (await import('../src/routes/share')).default;
+    const mockDB = createMockDB();
+    const res = await share.request('/not-a-token/data', { method: 'GET' }, { DB: mockDB } as any);
+    expect(res.status).toBe(404);
+    expect(mockDB.prepare).not.toHaveBeenCalled();
+  });
+
+  it('returns only one linked mailbox and safe recent-mail fields', async () => {
+    const share = (await import('../src/routes/share')).default;
+    const mockDB = createMockDB();
+    mockDB._stmt.first.mockResolvedValue({
+      id: 5,
+      email: 'a@b.c',
+      client_id: 'private-client',
+      refresh_token: 'private-refresh-token',
+      password: 'private-password',
+      status: 'active',
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ access_token: 'graph-access-token' }))
+      .mockResolvedValueOnce(Response.json({
+        value: [{
+          id: 'mail-id',
+          subject: 'Sign in',
+          from: { emailAddress: { name: 'Sender', address: 'sender@example.com' } },
+          receivedDateTime: '2026-01-01T00:00:00Z',
+          bodyPreview: 'Your code is 482913',
+          body: { contentType: 'text', content: 'Your code is 482913' },
+        }],
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const res = await share.request(
+        `/${'a'.repeat(64)}/data`,
+        { method: 'GET' },
+        { DB: mockDB } as any
+      );
+      const body = await res.json() as { data: { email: string; items: Array<Record<string, unknown>> } };
+      expect(res.status).toBe(200);
+      expect(body.data.email).toBe('a@b.c');
+      expect(body.data.items[0]).toMatchObject({
+        subject: 'Sign in',
+        from: { name: 'Sender', address: 'sender@example.com' },
+        bodyPreview: 'Your code is 482913',
+        verificationCode: '482913',
+      });
+      expect(JSON.stringify(body)).not.toContain('private-refresh-token');
+      expect(JSON.stringify(body)).not.toContain('private-password');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('requires an admin session to generate a share link', async () => {
+    const app = (await import('../src/index')).default;
+    const mockDB = createMockDB();
+    const res = await app.fetch(
+      new Request('https://example.test/api/share-links/5', { method: 'POST' }),
+      { DB: mockDB } as any,
+      {} as any
+    );
+    expect(res.status).toBe(401);
+    expect(mockDB.prepare).not.toHaveBeenCalled();
   });
 });
 
