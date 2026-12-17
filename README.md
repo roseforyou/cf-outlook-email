@@ -61,18 +61,16 @@ cp wrangler.toml.example wrangler.toml
 pnpm exec wrangler secret put ADMIN_PASSWORD
 pnpm exec wrangler secret put COOKIE_SECRET
 
-# 5. 初始化 & 部署
-pnpm exec wrangler d1 migrations apply outlook-email-db --remote
-pnpm exec wrangler deploy
+# 5. 自动应用迁移 & 部署
+pnpm run deploy
 ```
 
 部署完成后访问输出的 URL，用设置的密码登录即可。🎉
 
-已有部署升级时，在更新代码后先应用新增迁移，再重新部署：
+已有部署升级时，使用 `pnpm run deploy` 会先应用待执行的 D1 迁移，再部署 Worker。合并到 `main` 后也会由 GitHub Actions 自动执行迁移和部署。请在仓库 **Settings → Secrets and variables → Actions** 添加 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`；API Token 至少需要该 Cloudflare 账号的 **D1:Edit** 与 **Workers Scripts:Edit** 权限。
 
 ```bash
-pnpm exec wrangler d1 migrations apply outlook-email-db --remote
-pnpm exec wrangler deploy
+pnpm run deploy
 ```
 
 后台邮箱列表可生成、复制或禁用独立收码链接。链接只在生成时显示，后台不会保存明文；请立即复制保存。任何持有链接的人都能读取该邮箱邮件，分享前请确认访问对象可信。
