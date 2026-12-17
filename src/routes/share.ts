@@ -3,10 +3,24 @@ import type { AccountRow, Env } from '../types';
 import { first } from '../db';
 import { fail, notFound } from '../response';
 import { hashShareToken } from '../utils/crypto';
-import { fetchEmails } from '../graph';
+import { fetchEmailDetail, fetchEmails } from '../graph';
 import { getTokenAndRefresh } from './emails';
 
 const share = new Hono<{ Bindings: Env }>();
+
+share.use('*', async (c, next) => {
+  await next();
+  c.header('Cache-Control', 'no-store');
+  c.header('Referrer-Policy', 'no-referrer');
+  c.header('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('X-Frame-Options', 'DENY');
+  c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), clipboard-write=(self)');
+  c.header(
+    'Content-Security-Policy',
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
+  );
+});
 
 export function extractVerificationCode(text: string): string | null {
   const contextual =
@@ -27,22 +41,12 @@ async function resolveAccount(db: D1Database, token: string): Promise<AccountRow
   );
 }
 
-// Public page shell: the bearer token is validated by the read-only data endpoint.
+// Public page shell. Sensitive data remains behind token validation in the API.
 share.get('/:token', async (c) => {
   const assetUrl = new URL('/share.html', c.req.url);
   const response = await c.env.ASSETS.fetch(new Request(assetUrl));
   if (!response.ok) return notFound('收码页面不可用');
-  const headers = new Headers(response.headers);
-  headers.set('Cache-Control', 'no-store');
-  headers.set('Referrer-Policy', 'no-referrer');
-  headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
-  headers.set('X-Content-Type-Options', 'nosniff');
-  headers.set('X-Frame-Options', 'DENY');
-  headers.set(
-    'Content-Security-Policy',
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
-  );
-  return new Response(response.body, { status: response.status, headers });
+  return new Response(response.body, { status: response.status, headers: response.headers });
 });
 
 // Public endpoint is intentionally GET-only and returns only a fixed mailbox/email shape.
@@ -61,6 +65,7 @@ share.get('/:token/data', async (c) => {
   const items = (result.items ?? []).map((email) => {
     const body = email.body?.content ?? email.bodyPreview ?? '';
     return {
+      id: email.id,
       subject: email.subject || '(无主题)',
       from: {
         name: email.from?.emailAddress?.name ?? '',
@@ -74,9 +79,42 @@ share.get('/:token/data', async (c) => {
 
   return c.json(
     { success: true, data: { email: account.email, items } },
-    200,
-    { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }
+    200
   );
+});
+
+// Details are restricted to message IDs in the latest 20 inbox messages for this link's mailbox.
+share.get('/:token/email', async (c) => {
+  const account = await resolveAccount(c.env.DB, c.req.param('token'));
+  if (!account || account.status === 'disabled') return notFound('收码链接无效或已禁用');
+
+  const messageId = c.req.query('id');
+  if (!messageId || messageId.length > 2048) return notFound('邮件不存在');
+
+  const tokenResult = await getTokenAndRefresh(c.env.DB, account);
+  if (!tokenResult.token) return fail('MAIL_AUTH_FAILED', '邮箱授权暂不可用，请稍后重试', 502);
+
+  const inbox = await fetchEmails(tokenResult.token, { folder: 'inbox', top: 20 });
+  if (inbox.error) return fail('MAIL_FETCH_FAILED', '暂时无法读取邮件，请稍后重试', 502);
+  if (!(inbox.items ?? []).some((email) => email.id === messageId)) return notFound('邮件不存在');
+
+  const result = await fetchEmailDetail(tokenResult.token, messageId);
+  if (result.error || !result.item) return notFound('邮件不存在');
+
+  const email = result.item;
+  return c.json({
+    success: true,
+    data: {
+      subject: email.subject || '(无主题)',
+      from: {
+        name: email.from?.emailAddress?.name ?? '',
+        address: email.from?.emailAddress?.address ?? '未知',
+      },
+      receivedDateTime: email.receivedDateTime,
+      body: (email.body?.content ?? email.bodyPreview ?? '').slice(0, 20000),
+      bodyContentType: email.body?.contentType ?? 'text',
+    },
+  });
 });
 
 export default share;

@@ -78,6 +78,26 @@ describe('independent mailbox links', () => {
     expect(mockDB.prepare).not.toHaveBeenCalled();
   });
 
+  it('sets no-cache and browser security headers on the public page', async () => {
+    const share = (await import('../src/routes/share')).default;
+    const mockDB = createMockDB();
+    const res = await share.request(
+      `/${'a'.repeat(64)}`,
+      { method: 'GET' },
+      {
+        DB: mockDB,
+        ASSETS: { fetch: vi.fn().mockResolvedValue(new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } })) },
+      } as any
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(res.headers.get('X-Frame-Options')).toBe('DENY');
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(res.headers.get('Content-Security-Policy')).toContain("default-src 'none'");
+    expect(mockDB.prepare).not.toHaveBeenCalled();
+  });
+
   it('returns only one linked mailbox and safe recent-mail fields', async () => {
     const share = (await import('../src/routes/share')).default;
     const mockDB = createMockDB();
@@ -119,6 +139,71 @@ describe('independent mailbox links', () => {
       });
       expect(JSON.stringify(body)).not.toContain('private-refresh-token');
       expect(JSON.stringify(body)).not.toContain('private-password');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('only serves detail for a message in that link mailbox recent inbox', async () => {
+    const share = (await import('../src/routes/share')).default;
+    const mockDB = createMockDB();
+    mockDB._stmt.first.mockResolvedValue({
+      id: 5,
+      email: 'a@b.c',
+      client_id: 'private-client',
+      refresh_token: 'private-refresh-token',
+      status: 'active',
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ access_token: 'graph-access-token' }))
+      .mockResolvedValueOnce(Response.json({ value: [{ id: 'listed-message' }] }))
+      .mockResolvedValueOnce(Response.json({
+        id: 'listed-message',
+        subject: 'Verification',
+        from: { emailAddress: { name: 'Sender', address: 'sender@example.com' } },
+        receivedDateTime: '2026-01-01T00:00:00Z',
+        body: { contentType: 'html', content: '<p>Code: 123456</p><script>alert(1)</script>' },
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const res = await share.request(
+        `/${'a'.repeat(64)}/email?id=listed-message`,
+        { method: 'GET' },
+        { DB: mockDB } as any
+      );
+      const body = await res.json() as { data: Record<string, unknown> };
+      expect(res.status).toBe(200);
+      expect(body.data).toMatchObject({
+        subject: 'Verification',
+        bodyContentType: 'html',
+        body: '<p>Code: 123456</p><script>alert(1)</script>',
+      });
+      expect(body.data).not.toHaveProperty('id');
+      expect(body.data).not.toHaveProperty('refresh_token');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not request Graph detail for an email outside the recent inbox', async () => {
+    const share = (await import('../src/routes/share')).default;
+    const mockDB = createMockDB();
+    mockDB._stmt.first.mockResolvedValue({
+      id: 5, email: 'a@b.c', client_id: 'client', refresh_token: 'refresh', status: 'active',
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ access_token: 'graph-access-token' }))
+      .mockResolvedValueOnce(Response.json({ value: [{ id: 'allowed-message' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const res = await share.request(
+        `/${'a'.repeat(64)}/email?id=other-message`,
+        { method: 'GET' },
+        { DB: mockDB } as any
+      );
+      expect(res.status).toBe(404);
       expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
       vi.unstubAllGlobals();
