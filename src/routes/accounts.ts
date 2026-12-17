@@ -106,28 +106,40 @@ accounts.post('/', async (c) => {
 
   // Batch import mode
   if (body.account_string) {
-    const lines = body.account_string.trim().split('\n');
+    const lines = body.account_string.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     let added = 0;
+    let duplicates = 0;
+    let invalid = 0;
+    const statements: { sql: string; params: unknown[] }[] = [];
+
     for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      const parts = trimmed.split('----');
-      if (parts.length >= 4) {
-        const [email, password, clientId, refreshToken] = parts;
-        try {
-          await run(
-            c.env.DB,
-            'INSERT INTO accounts (email, password, client_id, refresh_token, group_id) VALUES (?, ?, ?, ?, ?)',
-            [email.trim(), password.trim(), clientId.trim(), refreshToken.trim(), groupId]
-          );
-          added++;
-        } catch {
-          // Duplicate email, skip
-        }
+      const parts = line.split('----');
+      const [email, password, clientId, refreshToken] = parts.map((part) => part.trim());
+      if (parts.length < 4 || !isValidEmail(email) || !clientId || !refreshToken) {
+        invalid++;
+        continue;
+      }
+
+      statements.push({
+        sql: 'INSERT OR IGNORE INTO accounts (email, password, client_id, refresh_token, group_id) VALUES (?, ?, ?, ?, ?)',
+        params: [email, password, clientId, refreshToken, groupId],
+      });
+    }
+
+    // Keep each D1 transaction small while reducing one network round trip per row.
+    for (const part of chunk(statements, 50)) {
+      const results = await batchRun(c.env.DB, part);
+      for (const result of results) {
+        const changes = result.meta.changes ?? 0;
+        added += changes;
+        duplicates += changes === 0 ? 1 : 0;
       }
     }
-    if (added > 0) return ok({ added }, `成功添加 ${added} 个账号`);
-    return badRequest('没有新账号被添加（可能格式错误或已存在）');
+
+    return ok(
+      { added, duplicates, invalid, processed: lines.length },
+      `成功添加 ${added} 个账号，重复 ${duplicates} 个，格式错误 ${invalid} 个`
+    );
   }
 
   // Single add mode

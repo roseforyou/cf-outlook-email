@@ -367,3 +367,36 @@ describe('accounts route: status recovery on token update', () => {
     expect(updateCall![6]).toBe('disabled');
   });
 });
+
+describe('accounts route: bulk import', () => {
+  it('imports valid accounts in bounded batches and reports duplicates and invalid rows', async () => {
+    const accountsRoute = (await import('../src/routes/accounts')).default;
+    const mockDB = createMockDB() as ReturnType<typeof createMockDB> & {
+      batch: ReturnType<typeof vi.fn>;
+    };
+    let statementIndex = 0;
+    mockDB.batch = vi.fn(async (statements: unknown[]) =>
+      statements.map(() => ({ meta: { changes: statementIndex++ === 1 ? 0 : 1 } }))
+    );
+    const rows = Array.from({ length: 121 }, (_, i) =>
+      `user${i}@example.com----password----client----refresh${i}`
+    );
+    rows.splice(3, 0, 'not-an-email----password----client----refresh');
+
+    const res = await accountsRoute.request(
+      '/',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ account_string: rows.join('\n') }),
+      },
+      { DB: mockDB } as any
+    );
+    const body = await res.json() as { data: { added: number; duplicates: number; invalid: number; processed: number } };
+
+    expect(res.status).toBe(200);
+    expect(mockDB.batch).toHaveBeenCalledTimes(3);
+    expect(mockDB.batch.mock.calls.map(([statements]) => statements.length)).toEqual([50, 50, 21]);
+    expect(body.data).toEqual({ added: 120, duplicates: 1, invalid: 1, processed: 122 });
+  });
+});
