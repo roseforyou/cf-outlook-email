@@ -7,7 +7,7 @@ import { getAccessToken, fetchEmails, fetchEmailDetail, deleteEmail, listAttachm
 const emails = new Hono<{ Bindings: Env }>();
 
 // Helper: get token and auto-save rotated refresh_token
-async function getTokenAndRefresh(
+export async function getTokenAndRefresh(
   db: D1Database,
   acc: AccountRow
 ): Promise<{ token?: string; error?: string }> {
