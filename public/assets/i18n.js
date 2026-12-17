@@ -213,6 +213,9 @@ var I18N_EN = {
   '请输入账号数据': 'Enter account data first',
   '导入成功': 'Imported',
   '导入失败': 'Import failed',
+  '导入进度：已处理 {processed}/{total}，成功 {added}，重复 {duplicates}，格式错误 {invalid}': 'Import progress: {processed}/{total} processed, {added} added, {duplicates} duplicates, {invalid} invalid',
+  '导入暂停：已处理 {processed}/{total}。点击继续可从断点重试。': 'Import paused: {processed}/{total} processed. Click Continue to retry from this point.',
+  '导入完成：成功 {added}，重复 {duplicates}，格式错误 {invalid}': 'Import complete: {added} added, {duplicates} duplicates, {invalid} invalid',
 
   // --- Edit account modal ---
   '编辑账号': 'Edit Account',
