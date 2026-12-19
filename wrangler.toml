@@ -1,0 +1,19 @@
+
+name = "cf-outlook-email"
+
+main = "src/index.ts"
+
+compatibility_date = "2026-06-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "outlook-email-db"
+database_id = "341f33b8-0bd8-4924-bdcb-9351deb35e05"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["0 */6 * * *"]

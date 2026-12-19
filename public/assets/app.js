@@ -423,6 +423,11 @@ async function renderAccounts(el) {
   await loadGroups();
   await loadTags();
   await loadAccounts();
+  state.accounts.forEach(a => {
+    const savedLink = sessionStorage.getItem(`share-link-${a.id}`);
+    if (a.share_link_active && savedLink) shareLinkUrls.set(a.id, savedLink);
+    else if (!a.share_link_active) sessionStorage.removeItem(`share-link-${a.id}`);
+  });
 
   // Single sticky row: filters + search + count on the left, page actions on the
   // right; the batch bar joins it so selection actions stay visible while the
@@ -500,6 +505,7 @@ async function renderAccounts(el) {
 }
 
 var selectedAccountIds = new Set();
+var shareLinkUrls = new Map();
 
 // ---- Client-side pagination over the (filtered) account list ----
 var accountsView = [];
@@ -562,15 +568,73 @@ function renderAccountRows(accounts) {
     <td><span class="color-dot" style="background:${esc(a.group_color)}"></span>${esc(a.group_name)}</td>
     <td><span class="badge badge-${a.status}">${a.status}</span></td>
     <td style="color:var(--text-muted);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.remark)}</td>
-    <td style="white-space:nowrap">
+    <td style="min-width:330px">
       <button class="btn btn-sm" onclick="showEditAccountModal(${a.id})">${t('编辑')}</button>
       <button class="btn btn-sm" onclick="testAccount(${a.id},this)">${t('测试')}</button>
       <button class="btn btn-sm" onclick="copyApiCommand(${a.id},this)">${t('API')}</button>
       <button class="btn btn-sm" onclick="exportAccounts([${a.id}])">${t('导出')}</button>
       <button class="btn btn-sm" onclick="toggleAccountStatus(${a.id},'${a.status}')">${a.status === 'active' ? t('停用') : t('启用')}</button>
       <button class="btn btn-sm btn-danger" onclick="deleteAccount(${a.id})">${t('删除')}</button>
+      <div style="display:flex;gap:4px;margin-top:5px">
+        <button class="btn btn-sm" onclick="generateShareLink(${a.id})">${t('生成收码链接')}</button>
+        <button class="btn btn-sm" onclick="copyShareLink(${a.id},this)" ${shareLinkUrls.has(a.id) ? '' : 'disabled'} title="${t('当前浏览器会话没有保存链接时，请重新生成')}">${t('复制链接')}</button>
+        <button class="btn btn-sm btn-danger" onclick="disableShareLink(${a.id})" ${a.share_link_active ? '' : 'disabled'}>${t('禁用链接')}</button>
+      </div>
     </td>
   </tr>`).join('');
+}
+
+async function generateShareLink(accountId) {
+  const account = state.accounts.find(a => a.id === accountId);
+  if (account?.share_link_active && !confirm(t('重新生成会立即使旧链接失效，继续吗？'))) return;
+  const res = await api(`/share-links/${accountId}`, { method: 'POST' });
+  if (!res?.success || !res.data?.url) {
+   toast(res?.error?.message || t('生成收码链接失败'), 'error');
+   return;
+  }
+  shareLinkUrls.set(accountId, res.data.url);
+  sessionStorage.setItem(`share-link-${accountId}`, res.data.url);
+  if (account) account.share_link_active = true;
+  renderAccountsTable();
+  showModal(t('收码链接已生成'), `
+   <div class="form-group">
+     <label class="form-label">${t('请复制并保存链接；明文仅保存在当前浏览器会话。')}</label>
+     <input class="form-input" id="shareLinkValue" value="${esc(res.data.url)}" readonly>
+   </div>
+  `, async () => {
+   try {
+     await navigator.clipboard.writeText(res.data.url);
+     toast(t('已复制'));
+     return true;
+   } catch {
+     toast(t('复制失败'), 'error');
+     return false;
+   }
+  });
+}
+
+function copyShareLink(accountId, btn) {
+  const url = shareLinkUrls.get(accountId);
+  if (!url) {
+   toast(t('请先生成链接；已有链接无法从服务器恢复'), 'error');
+   return;
+  }
+  copyText(url, btn);
+}
+
+async function disableShareLink(accountId) {
+  if (!confirm(t('确定禁用该收码链接？'))) return;
+  const res = await api(`/share-links/${accountId}`, { method: 'DELETE' });
+  if (!res?.success) {
+   toast(res?.error?.message || t('禁用链接失败'), 'error');
+   return;
+  }
+  shareLinkUrls.delete(accountId);
+  sessionStorage.removeItem(`share-link-${accountId}`);
+  const account = state.accounts.find(a => a.id === accountId);
+  if (account) account.share_link_active = false;
+  renderAccountsTable();
+  toast(res.message || t('收码链接已禁用'));
 }
 
 // Copy text to clipboard. Buttons that contain an icon carry a .btn-label span;
@@ -892,19 +956,68 @@ window.addEventListener('message', function(e) {
 });
 
 function showImportModal() {
+  let importState = null;
   showModal(t('批量导入'), `
     <div class="form-group"><label class="form-label">${t('分组')}</label><select class="form-select" id="mImpGroup">${state.groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select></div>
     <div class="form-group"><label class="form-label">${t('账号数据 (每行一个: 邮箱----密码----client_id----refresh_token)')}</label><textarea class="form-textarea" id="mImpData" rows="8" placeholder="email----password----client_id----refresh_token"></textarea></div>
+    <div id="mImpProgressWrap" style="display:none;margin-top:12px">
+      <progress id="mImpProgress" value="0" max="1" style="width:100%;height:10px"></progress>
+      <div id="mImpProgressText" aria-live="polite" style="font-size:12px;color:var(--text-dim);margin-top:6px"></div>
+    </div>
   `, async () => {
-    const data = document.getElementById('mImpData').value.trim();
-    if (!data) { toast(t('请输入账号数据'), 'error'); return false; }
-    const res = await api('/accounts', { method: 'POST', body: JSON.stringify({
-      account_string: data,
-      group_id: parseInt(document.getElementById('mImpGroup').value),
-    })});
-    if (res?.success) { toast(res.message || t('导入成功')); navigate('accounts'); return true; }
-    toast(res?.error?.message || t('导入失败'), 'error');
-    return false;
+    const input = document.getElementById('mImpData');
+    if (!importState) {
+      const lines = input.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      if (!lines.length) { toast(t('请输入账号数据'), 'error'); return false; }
+      importState = { lines, processed: 0, added: 0, duplicates: 0, invalid: 0 };
+    }
+
+    const progressWrap = document.getElementById('mImpProgressWrap');
+    const progress = document.getElementById('mImpProgress');
+    const progressText = document.getElementById('mImpProgressText');
+    const groupInput = document.getElementById('mImpGroup');
+    const overlay = input.closest('.modal-overlay');
+    const controls = [input, groupInput, ...overlay.querySelectorAll('.modal-close, .modal-footer .btn:not(#modalConfirmBtn)')];
+    controls.forEach(control => { control.disabled = true; });
+    progressWrap.style.display = 'block';
+    progress.max = importState.lines.length;
+
+    const updateProgress = (message) => {
+      progress.value = importState.processed;
+      progressText.textContent = message || t('导入进度：已处理 {processed}/{total}，成功 {added}，重复 {duplicates}，格式错误 {invalid}', {
+        processed: importState.processed, total: importState.lines.length,
+        added: importState.added, duplicates: importState.duplicates, invalid: importState.invalid,
+      });
+    };
+    updateProgress();
+
+    while (importState.processed < importState.lines.length) {
+      const end = Math.min(importState.processed + 50, importState.lines.length);
+      try {
+        const res = await api('/accounts', { method: 'POST', body: JSON.stringify({
+          account_string: importState.lines.slice(importState.processed, end).join('\n'),
+          group_id: parseInt(groupInput.value),
+        })});
+        if (!res?.success) throw new Error(res?.error?.message || t('导入失败'));
+        importState.added += res.data?.added || 0;
+        importState.duplicates += res.data?.duplicates || 0;
+        importState.invalid += res.data?.invalid || 0;
+        importState.processed = end;
+        updateProgress();
+      } catch (error) {
+        updateProgress(t('导入暂停：已处理 {processed}/{total}。点击继续可从断点重试。', {
+          processed: importState.processed, total: importState.lines.length,
+        }));
+        toast(error.message || t('导入失败'), 'error');
+        return false;
+      }
+    }
+
+    toast(t('导入完成：成功 {added}，重复 {duplicates}，格式错误 {invalid}', {
+      added: importState.added, duplicates: importState.duplicates, invalid: importState.invalid,
+    }));
+    navigate('accounts');
+    return true;
   });
 }
 

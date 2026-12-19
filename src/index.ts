@@ -12,6 +12,8 @@ import tempEmailRoutes from './routes/tempEmails';
 import oauthRoutes from './routes/oauth';
 import externalRoutes from './routes/external';
 import tagRoutes from './routes/tags';
+import shareRoutes from './routes/share';
+import shareAdminRoutes from './routes/shareAdmin';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -55,8 +57,12 @@ app.route('/api/oauth', oauthRoutes);
 // External API (no cookie auth - uses its own API-key check)
 app.route('/api/external', externalRoutes);
 
+// Public read-only mailbox links use their own random bearer token, not API keys.
+app.route('/s', shareRoutes);
+
 // Protected API routes
 app.use('/api/*', authMiddleware());
+app.route('/api/share-links', shareAdminRoutes);
 app.route('/api/groups', groupRoutes);
 app.route('/api/tags', tagRoutes);
 app.route('/api/accounts', accountRoutes);

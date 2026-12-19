@@ -60,12 +60,13 @@ cp wrangler.toml.example wrangler.toml
 pnpm exec wrangler secret put ADMIN_PASSWORD
 pnpm exec wrangler secret put COOKIE_SECRET
 
-# 5. Initialize & deploy
-pnpm exec wrangler d1 migrations apply outlook-email-db --remote
-pnpm exec wrangler deploy
+# 5. Apply migrations & deploy
+pnpm run deploy
 ```
 
 Visit the output URL and login with your password. 🎉
+
+`pnpm run deploy` applies pending remote D1 migrations before deploying. After adding `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` under GitHub **Settings → Secrets and variables → Actions**, merges to `main` are also migrated and deployed automatically. The Cloudflare API token needs **D1:Edit** and **Workers Scripts:Edit** permissions for the account.
 
 ## 📮 Adding Accounts
 

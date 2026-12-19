@@ -133,16 +133,27 @@ pnpm exec wrangler d1 migrations apply outlook-email-db --remote
 ## 第七步：部署
 
 ```bash
-pnpm exec wrangler deploy
+pnpm run deploy
 ```
 
-部署成功后会输出你的访问地址：
+该命令会先自动应用所有待执行的远程 D1 迁移，再部署 Worker。部署成功后会输出你的访问地址：
 
 ```
 https://outlook-email.你的用户名.workers.dev
 ```
 
 打开这个地址，用第五步设的密码登录。
+
+### 合并后自动迁移与部署
+
+在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`。Cloudflare API Token 需限定到此账号，并授予 **D1:Edit** 与 **Workers Scripts:Edit** 权限。之后合并到 `main` 会自动运行 GitHub Actions：先检查构建和测试，再对 `wrangler.toml` 绑定的远程 D1 执行待处理迁移，最后部署 Worker。任一迁移失败时流程会停止，不会继续部署不匹配的新代码。
+
+```bash
+# 手动部署也会先应用远程迁移
+pnpm run deploy
+```
+
+每个邮箱可在后台生成独立收码链接。链接仅在生成时显示，之后不能从服务器恢复；请立即复制保存。持有链接的人可查看该邮箱最近 20 封邮件及验证码。
 
 ---
 

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "build": "tsc --noEmit",
-    "deploy": "wrangler deploy",
+    "deploy": "wrangler d1 migrations apply outlook-email-db --remote && wrangler deploy",
     "db:migrate": "wrangler d1 migrations apply outlook-email-db",
     "db:migrate:local": "wrangler d1 migrations apply outlook-email-db --local",
     "test": "vitest run"
